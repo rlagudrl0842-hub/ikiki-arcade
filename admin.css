@@ -304,3 +304,17 @@ body.remote .ctrlmore .chk { display: none; }
 .tjbox { margin-top: 8px; background: #ffffff0d; border-radius: 12px; padding: 6px 10px; } .tjbox summary { font-weight: 800; cursor: pointer; }
 .tjrow { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-left: 4px solid var(--tc); padding-left: 8px; margin: 4px 0; flex-wrap: wrap; } .tjrow > b { min-width: 90px; }
 .tjai { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; } .tjai b { min-width: 42px; text-align: center; }
+
+/* 👆 터치 기기: 누르는 곳은 최소 44px (손가락으로 잘못 누르지 않게) */
+@media (pointer: coarse) {
+  .btn.small, .btn.sm, .gpchip, .rmbtn, .inp.sm { min-height: 44px; }
+  .btn.small, .btn.sm { min-width: 44px; }
+  .gpfav, .gppv { min-width: 44px; min-height: 44px; }
+  details > summary, .gpwrap summary { padding-top: 10px; padding-bottom: 10px; }
+  label input[type=checkbox], label input[type=radio] { width: 22px; height: 22px; }
+}
+
+/* ⌨️ 키보드·리모컨으로 고를 때 지금 위치가 보이게 (마우스·터치에는 안 보임) */
+button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 3px solid #ffd43b; outline-offset: 2px; }
+/* 움직임 줄이기를 켠 기기: 깜빡임·튀는 애니메이션을 짧게 */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }

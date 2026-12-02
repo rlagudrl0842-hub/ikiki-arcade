@@ -245,7 +245,7 @@ canvas.fx { z-index: 60; }
 @keyframes npop { from { transform: scale(1.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .np { background: #ffffff0c; border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
 .npt { font-size: 26px; font-weight: 900; }
-.npr { display: flex; align-items: center; gap: 8px; font-size: 20px; transition: all .3s; }
+.npr { display: flex; align-items: center; gap: 8px; font-size: 20px; transition: transform .3s, opacity .3s, background-color .3s, color .3s; }
 .npr.lead { color: #ffd43b; }
 .npi { font-size: 30px; }
 .npn { flex: 1; min-width: 0; } .npn > div:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 800; }
@@ -478,3 +478,8 @@ body[data-ph="playing"] #stage, body[data-ph="countdown"] #stage { background: l
 /* 🤖 팀별 AI 폰(보이지 않게 · 그래도 계속 움직이도록 화면 밖 작은 크기) */
 .aibox { position: fixed; left: -2000px; top: 0; width: 360px; height: 640px; overflow: hidden; pointer-events: none; }
 .aibox iframe { width: 360px; height: 640px; border: 0; position: absolute; left: 0; top: 0; }
+
+/* ⌨️ 키보드·리모컨으로 고를 때 지금 위치가 보이게 (마우스·터치에는 안 보임) */
+button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 3px solid #ffd43b; outline-offset: 2px; }
+/* 움직임 줄이기를 켠 기기: 깜빡임·튀는 애니메이션을 짧게 */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }

@@ -600,3 +600,11 @@ body.stage3d #bg3dshade { background: linear-gradient(180deg, #070a1e66, #0b0e24
 .athbtn { flex: 1; border: 0; border-radius: 18px; background: #39407a; color: #fff; font-size: 26px; font-weight: 900; display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: none; user-select: none; -webkit-user-select: none; box-shadow: inset 0 -6px 0 #0004; }
 .athbtn small { font-size: 14px; opacity: .7; } .athpad.live .athbtn { background: var(--tc, #3d8bff); } .athpad.prac .athbtn { opacity: .75; }
 .athbtn.hit { transform: scale(.95); filter: brightness(1.25); }
+
+/* 👆 터치 기기: 메뉴·도움말 버튼 최소 44px */
+@media (pointer: coarse) { .menu, .helpbtn { min-width: 44px; min-height: 44px; } }
+
+/* ⌨️ 키보드·리모컨으로 고를 때 지금 위치가 보이게 (마우스·터치에는 안 보임) */
+button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 3px solid #ffd43b; outline-offset: 2px; }
+/* 무궁화: 작은 폰(높이 660px 이하)에서 버튼 아래가 잘리지 않게 */
+@media (max-height: 660px) { .mgbtn { min-height: 170px; } .mgbtn .mgi { font-size: 54px; } }
