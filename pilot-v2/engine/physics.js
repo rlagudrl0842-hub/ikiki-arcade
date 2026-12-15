@@ -2,10 +2,10 @@
 //
 // 기존 26차 무대는 좌표 수학식으로 캐릭터를 '칸'에 옮겨 놓았다.
 // 여기서는 Rapier 강체가 실제로 밀고·부딪히고·튕긴다.
-//  - 캐릭터: 회전 고정 캡슐(dynamic) — 서로 겹치지 않고 밀려난다
+// 캐릭터: 회전 고정 캡슐(dynamic) — 캐릭터끼리는 충돌하지 않고, 장애물에 맞으면 날아간다
 //  - 장애물: kinematic (회전 통나무·해머·푸셔) — 닿은 캐릭터에 운동량을 넘긴다
 //  - 바닥/외벽/프레임: static
-import * as RAPIER from '../vendor/rapier.mjs?v=20261216f'
+import * as RAPIER from '../vendor/rapier.mjs?v=20261216g'
 
 export {RAPIER}
 
@@ -22,6 +22,17 @@ export function initRapier() {
 }
 
 const V = (x = 0, y = 0, z = 0) => ({x, y, z})
+
+// ── 충돌 그룹 ───────────────────────────────────────────────────────────
+// Rapier collision groups: 상위 16비트 = 소속(membership), 하위 16비트 = 충돌 대상(filter).
+// 두 콜라이더는 양쪽 필터가 서로를 통과시킬 때만 충돌한다.
+//
+// 캐릭터 캐릭터끼리 Rapier 강체 충동을 끄면, 24~36개 캡슐이 좁은 공간에서 서로
+// 튕기고 밀며 생기던 '부들부들' 진동이 물리적으로 0%가 된다. 간격 유지는
+// 조향 separation 힘이 맡는다. 장애물·바닥·외벽과는 그대로 충돌하므로 회전 팔/
+// 렉킹볼에 맞으면 예전처럼 날아가서 구른다.
+export const GROUP_CHARACTER = 0x0002
+const CHAR_GROUPS = ((GROUP_CHARACTER << 16) | 0xfffd) >>> 0   // 캐릭터 비트만 제외
 
 export class PhysicsWorld {
   constructor({gravity = -17.5, timestep = 1 / 60} = {}) {
@@ -131,8 +142,10 @@ export class PhysicsWorld {
     const col = this.world.createCollider(
       RAPIER.ColliderDesc.capsule(halfHeight, radius)
         .setFriction(0.35)
-        .setRestitution(0.05)   // 0.2 → 0.05 : 밀집한 36개 캡슐이 서로 튕겨 미세하게 떨리던 원인
+        .setRestitution(0.05)
         .setMass(mass)
+        // ★ 캐릭터 ↔ 캐릭터 충돌 제거(충돌 마스크 분리) — 물리 진동 원천 차단
+        .setCollisionGroups(CHAR_GROUPS)
         .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       body
     )

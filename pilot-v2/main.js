@@ -5,22 +5,24 @@
 //   · 캡처/검수 모드:   /pilot/index.html?deterministic=1&n=36&seed=20261224
 //     → rAF 대신 window.PILOT.tick(1/30) 로 한 프레임씩 정확히 진행시킨다.
 import * as THREE from 'three'
-import {PilotRenderer} from './engine/core.js?v=20261216f'
-import {AssetLibrary} from './engine/assets.js?v=20261216f'
-import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216f'
-import {Stage} from './engine/stage.js?v=20261216f'
-import {FX} from './engine/fx.js?v=20261216f'
-import {Sfx} from './engine/audio.js?v=20261216f'
-import {CameraRig} from './engine/camera.js?v=20261216f'
-import {Hud} from './engine/hud.js?v=20261216f'
-import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216f'
-import {mulberry32} from './engine/crowd.js?v=20261216f'
+import {PilotRenderer} from './engine/core.js?v=20261216g'
+import {AssetLibrary} from './engine/assets.js?v=20261216g'
+import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216g'
+import {Stage} from './engine/stage.js?v=20261216g'
+import {FX} from './engine/fx.js?v=20261216g'
+import {Sfx} from './engine/audio.js?v=20261216g'
+import {CameraRig} from './engine/camera.js?v=20261216g'
+import {Hud} from './engine/hud.js?v=20261216g'
+import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216g'
+import {mulberry32} from './engine/crowd.js?v=20261216g'
 
 const params = new URLSearchParams(location.search)
 const DETERMINISTIC = params.has('deterministic')
-const COUNT = Number(params.get('n') || 36)
+const COUNT = Number(params.get('n') || 24)
 const SEED = Number(params.get('seed') || 20261224)
 const QUALITY = params.get('q') || 'high'
+// 저사양 자동 방어 — 3초 연속 FPS 가 35 미만이면 화질을 한 단계 낮춘다
+const FPS_FLOOR = Number(params.get('fpsFloor') || 35)
 
 const loading = document.getElementById('loading')
 const bar = loading?.querySelector('.bar i')
@@ -51,7 +53,7 @@ async function boot() {
   const stage = new Stage({lib, scene, physics, rand})
   await stage.build()
 
-  progress(0.62, '참가자 36명 배치 (Poisson-disc)')
+  progress(0.62, `참가자 ${COUNT}명 배치 (같은 방향 차선 순환)` )
   const fx = new FX(scene, {seedRandom: rand})
   const sfx = new Sfx('./audio/')
   const rig = new CameraRig(renderer.camera)
@@ -82,6 +84,12 @@ async function boot() {
   let paused = false
   let fpsAcc = 0
   let fpsFrames = 0
+  // ── 자동 FPS 방어 상태 ──────────────────────────────────────────────
+  // 워밍업(세이더 컴파일·첫 프레임)은 느릴 수밖에 없으니 3초는 관찰만 한다.
+  const guardStart = performance.now() + 3000
+  let guardAcc = 0
+  let guardFrames = 0
+  let lowSeconds = 0
   function frame(now) {
     if (DETERMINISTIC) return
     // rAF 타임스탬프가 직전 기록보다 되감기는 경우가 있어(느린 렌더에서 발생) 음수를 0으로 막는다.
@@ -97,6 +105,25 @@ async function boot() {
       fpsAcc = 0
       fpsFrames = 0
     }
+
+    // 1초마다 실제 FPS 를 재고, 3초 연속 35 미만이면 화질을 한 단계 내린다(최대 3단계)
+    if (now > guardStart && raw > 0 && (renderer.degraded ?? 0) < 3) {
+      guardAcc += raw
+      guardFrames++
+      if (guardAcc >= 1) {
+        const fps = guardFrames / guardAcc
+        guardAcc = 0
+        guardFrames = 0
+        lowSeconds = fps < FPS_FLOOR ? lowSeconds + 1 : 0
+        if (lowSeconds >= 3) {
+          lowSeconds = 0
+          const lv = renderer.degrade((renderer.degraded ?? 0) + 1)
+          console.warn(`[pilot] FPS ${fps.toFixed(0)} < ${FPS_FLOOR} 3초 지속 → 화질 ${lv}단계로 자동 하향`)
+          hud.message(`저사양 모드 ${lv}단계 (FPS ${fps.toFixed(0)})`)
+        }
+      }
+    }
+
     step(real)
     requestAnimationFrame(frame)
   }
@@ -113,7 +140,7 @@ async function boot() {
 
   const api = {
     ready: true,
-    version: 'pilot-v2-20261216f',
+    version: 'pilot-v2-20261216g',
     tick(dt = 1 / 30) {
       step(dt)
       return {time: game.time, hits: game.hits, survivors: game.survivors}
@@ -169,8 +196,15 @@ async function boot() {
       alpha: +physics.alpha.toFixed(3),
       calls: renderer.renderer.info.render.calls,
       triangles: renderer.renderer.info.render.triangles,
-      particles: fx.parts.length
+      particles: fx.parts.length,
+      degraded: renderer.degraded ?? 0,
+      pixelRatio: renderer.renderer.getPixelRatio(),
+      shadows: renderer.renderer.shadowMap.enabled
     }),
+    // 검수용: 자동 화질 방어를 직접 한 단계 내려 본다
+    degrade(level) {
+      return renderer.degrade(level)
+    },
     // 겹침 검증용: 가장 가까운 두 캐릭터의 수평 거리
     minPairDistance() {
       const pts = game.snapshot()

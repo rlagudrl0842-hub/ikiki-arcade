@@ -188,6 +188,46 @@ export class PilotRenderer {
     this.renderer.toneMappingExposure = v
   }
 
+  // ── 자동 화질 방어(저사양·구형 노트북 행사장 대비) ────────────────────
+  // main.js 가 '3초 연속 FPS<35'를 보면 한 단계씩 호출한다.
+  //   1단계: 픽셀비 1.0 (Retina/4K 화면의 과도한 픽셀 수 제거 — 가장 큰 효과)
+  //   2단계: 그림자 맵 1024→512, 블러 축소
+  //   3단계: 그림자 완전 끔(재질 재컴파일 1회)
+  // 한 단계당 한 번만 적용되며, 화질을 다시 올리지는 않는다(행사 중 깜빡임 방지).
+  degrade(level = 1) {
+    const lv = Math.max(1, Math.min(3, Math.round(level)))
+    const now = this.degraded ?? 0
+    if (lv <= now) return now
+    this.degraded = lv
+
+    if (lv >= 1) {
+      this.renderer.setPixelRatio(1)
+      this.resize(window.innerWidth, window.innerHeight)
+    }
+    if (lv >= 2 && this.sun) {
+      const s = this.sun.shadow
+      if (s.map) {
+        s.map.dispose()
+        s.map = null
+      }
+      s.mapSize.set(512, 512)
+      s.radius = 1.0
+      s.blurSamples = 2
+      this.q.shadowMapSize = 512
+    }
+    if (lv >= 3) {
+      this.renderer.shadowMap.enabled = false
+      if (this.sun) this.sun.castShadow = false
+      // 그림자를 끄면 재질 셰이더가 다시 컴파일되어야 반영된다
+      this.scene.traverse((o) => {
+        if (!o.isMesh || !o.material) return
+        const mats = Array.isArray(o.material) ? o.material : [o.material]
+        for (const m of mats) if (m) m.needsUpdate = true
+      })
+    }
+    return lv
+  }
+
   resize(w = window.innerWidth, h = window.innerHeight) {
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()

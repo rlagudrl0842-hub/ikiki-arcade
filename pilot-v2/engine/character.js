@@ -13,10 +13,13 @@
 // 속도 제어'로 한다. 모션은 전부 뼈대 애니메이션이 담당한다.
 import * as THREE from 'three'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
-import {measure} from './assets.js?v=20261216f'
+import {measure} from './assets.js?v=20261216g'
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const damp = (k, dt) => 1 - Math.exp(-k * dt)
+const TAU = Math.PI * 2
+// 각도 차이를 -π..π 로 접는다(슬롯 각도 추적용)
+const wrapPi = (a) => a - TAU * Math.floor((a + Math.PI) / TAU)
 const FPS = 30
 
 // 루프 클립(Idle/Run) 이음매·루트 이동 보정 ─────────────────────────────────
@@ -188,6 +191,11 @@ export class BlobCharacter {
     this.lean = 0
     this.yaw = agent.yaw0 ?? 0
     this.speedNow = 0
+    this.slowT = 0              // 목표 속도가 거의 0 인 시간 — 0.3초 이상일 때만 idle
+    this.blockedT = 0           // 장애물에 막혀 제자리걸음한 시간(탈출 판단용)
+    this.escapeT = 0            // 탈출 조향 유지 시간(히스테리시스)
+    // 차선 슬롯 각도 — 차선 각속도로 계속 흘러간다(내가 설 자리)
+    this.slotA = agent.slotA ?? agent.orbitPhase ?? 0
     this.smoothVx = 0           // 부드럽게 감쇠된 이동 속도(조향·자세 계산용)
     this.smoothVz = 0
     this.runRate = 1           // 달리기 클립 재생속도(부드럽게 따라간다)
@@ -296,11 +304,8 @@ export class BlobCharacter {
 
   _locomote(fade = 0.2) {
     if (this.celebrating) return this.setState('victory', fade, {restart: true})
-    // 히스테리시스 — 0.7 하나짜리 경계는 속도가 그 근처에 머물면 매 프레임
-    // run↔idle 를 뒤집어 모션이 부들부들 떨린다.
-    const hv = this.speedNow
-    const want = hv > 0.9 ? 'run' : hv < 0.4 ? 'idle' : this.state === 'run' ? 'run' : 'idle'
-    this.setState(want, fade)
+    // 목표가 있으면 곧바로 run. 정지 판정은 '0.15m/s 미만이 0.3초 이상'일 때만.
+    this.setState(this.slowT >= 0.3 ? 'idle' : 'run', fade)
   }
 
   // 장애물에 맞음 — 물리 임펄스 + 실제 피격/넘어짐 모션
@@ -366,50 +371,79 @@ export class BlobCharacter {
     this._rollCool = Math.max(0, this._rollCool - dt)
 
     // ── 스턴 회복: 넘어져 있는 시간이 끝나면 일어나기 모션 ─────────────────
+    // ※ 스턴이 0 이 돼도 'fall' 자세에 머무는 경우가 있었다(경기장 밖 복귀 등으로
+    //   stun 이 0.05 로 깎인 뒤 hit 클립이 끝나 fall 로 넘어가면, stun>0 조건에
+    //   걸리지 않아 영영 누워 있었다). 회복 판정을 stun 조건 밖으로 꺼낸다.
     if (this.stun > 0) {
-      this.stun -= dt
-      if (this.phase === 'fall' && this.stun <= this.getupTime) {
-        this.phase = 'getup'
-        this.setState('getup', 0.14, {timeScale: this.scale.getup ?? 2.6, restart: true})
-      }
-      if (this.stun <= 0) this.stun = 0
+      this.slowT = 0
+      this.stun = Math.max(0, this.stun - dt)
+    }
+    if (this.phase === 'fall' && this.stun <= this.getupTime) {
+      this.phase = 'getup'
+      this.slowT = 0
+      this.setState('getup', 0.14, {timeScale: this.scale.getup ?? 2.6, restart: true})
     }
 
-    // ── 조향 ────────────────────────────────────────────────────────────
+    // ── 조향: 같은 방향으로 흐르는 차선 순환 ───────────────────────────
+    // 예전엔 '무작위 위상의 원 위의 점'을 쫓는 방식이라 사람마다 회전 부호가 달랐고,
+    // 좁은 반경에서 정면으로 마주쳐 제자리 비빔·방향 전환이 연속 발생했다.
+    // 지금은 (1) 모두 같은 방향(반시계) (2) 자기 차선 반경 유지 (3) 자기 슬롯 각도 유지
+    // 세 가지를 접선+반경 성분으로 직접 제어한다. 마주 볼 일도, 멈출 일도 없다.
     const canSteer = !paused && this.stun <= 0 && !this.celebrating && this.phase !== 'fall' && this.phase !== 'getup'
+    const sBase = a.speed
     let desiredX = 0
     let desiredZ = 0
     if (canSteer) {
-      const ang = a.orbitPhase + time * a.orbitW
-      const wob = Math.sin(time * a.wobble.w + a.wobble.phase) * a.wobble.amp
-      const r = clamp(a.orbitR + wob, 2.6, bounds - 0.8)
-      const tx = Math.cos(ang) * r
-      const tz = Math.sin(ang) * r
-      let dx = tx - t.x
-      let dz = tz - t.z
-      const len = Math.hypot(dx, dz) || 1
-      dx /= len
-      dz /= len
+      const rad0 = Math.hypot(t.x, t.z) || 0.001
+      const theta = Math.atan2(t.z, t.x)
+      const outX = t.x / rad0          // 바깥쪽 단위벡터
+      const outZ = t.z / rad0
+      const flow = a.flow ?? 1
+      const tanX = -outZ * flow        // 접선(흐름) 단위벡터
+      const tanZ = outX * flow
 
+      // 내 자리(슬롯)는 차선 각속도로 흘러간다. 스턴 중에는 멈춰 있어서
+      // 넘어졌다 일어나면 제자리로 돌아간다(군중이 지나가도 슬롯은 그대로).
+      this.slotA = wrapPi(this.slotA + (a.laneW ?? a.orbitW ?? 0) * dt)
+      const dAng = wrapPi(this.slotA - theta)
+      // 접선 속도: 자리에 있으면 기본 속도, 뒤처지면 가속 / 앞서면 감속
+      const vT = sBase + clamp(dAng * 2.6, -sBase * 0.55, 2.8)
+
+      // 차선 반경 유지 + 개인 위빙(일부는 안팎 차선 변경)
+      const wob = Math.sin(time * a.wobble.w + a.wobble.phase) * a.wobble.amp
+      const laneR = clamp((a.laneR ?? a.orbitR ?? 6) + wob, 2.8, bounds - 0.6)
+      const vR = clamp((laneR - rad0) * 1.8, -2.8, 2.8)
+
+      let vx = tanX * vT + outX * vR
+      let vz = tanZ * vT + outZ * vR
+
+      // ── 장애물 회피 ─────────────────────────────────────────────────
+      // 매 프레임 초기화한다 — 예전엔 마지막으로 스친 장애물이 남아,
+      // 막힘 탈출이 '멀리 있는 장애물'을 기준으로 방향을 잡아 좌우로 진동했다.
       this._obstacleGap = Infinity
+      this._nearObstacle = null
       for (const o of obstacles) {
         const ox = t.x - o.x
         const oz = t.z - o.z
         const d = Math.hypot(ox, oz)
-        const range = (o.avoid ?? o.r ?? 1) + 1.5
+        const range = (o.avoid ?? o.r ?? 1) + 1.0
         if (d < range && d > 0.001) {
           const push = (range - d) / range
           const nx = ox / d
           const nz = oz / d
           // 옆으로 돌아갈 쪽(접선 방향)의 부호를 장애물별로 기억한다.
           // 매 프레임 부호를 다시 계산하면 장애물 정면에서 좌우로 뒤집히며 제자리 진동한다.
-          const dotT = -dx * nz + dz * nx
+          const vl = Math.hypot(vx, vz) || 1
+          const dotT = (vx / vl) * nz - (vz / vl) * nx
           let sgn = this._sides.get(o) ?? 1
           if (dotT > 0.15) sgn = 1
           else if (dotT < -0.15) sgn = -1
           this._sides.set(o, sgn)
-          dx += (nx * 1.5 - nz * sgn * 1.2) * push
-          dz += (nz * 1.5 + nx * sgn * 1.2) * push
+          // 바깥으로 밀어내는 성분을 줄이고 옆으로 도는(접선) 성분을 키운다 —
+          // 차선 위에서 장애물을 만나면 벽 쪽으로 밀려 정지하지 않고 옆으로 비켜서게.
+          const k = push * 2.4
+          vx += (nx * 0.9 - nz * sgn * 1.5) * k
+          vz += (nz * 0.9 + nx * sgn * 1.5) * k
         }
         if (d < (this._obstacleGap ?? Infinity)) {
           this._obstacleGap = d
@@ -417,27 +451,68 @@ export class BlobCharacter {
         }
       }
 
+      // ── 이웃 분리 ───────────────────────────────────────────────────
+      // 캐릭터끼리 Rapier 충돌을 껐으므로 간격은 이 조향 힘이 전담한다.
+      // 1차 저역통과를 거쳐 부드럽게 더한다(직접 더하면 밀집 구역에서 좌우로 떨린다).
       if (separation) {
-        // 이웃 분리힘을 한 번에 더하면 밀집 구역에서 좌우로 떨린다. 1차 저역통과로 부드럽게.
         const k = damp(16, dt)
         this.sepX += (separation.x - this.sepX) * k
         this.sepZ += (separation.z - this.sepZ) * k
-        dx += clamp(this.sepX, -1.8, 1.8)
-        dz += clamp(this.sepZ, -1.8, 1.8)
+        vx += clamp(this.sepX, -2.2, 2.2)
+        vz += clamp(this.sepZ, -2.2, 2.2)
       } else {
         this.sepX = 0
         this.sepZ = 0
       }
 
-      const rad = Math.hypot(t.x, t.z)
-      if (rad > bounds - 1.2) {
-        const k = (rad - (bounds - 1.2)) * 1.6
-        dx -= (t.x / rad) * k
-        dz -= (t.z / rad) * k
+      // 경기장 밖으로 나가려 하면 안쪽으로 민다
+      if (rad0 > bounds - 1.2) {
+        const k = (rad0 - (bounds - 1.2)) * 2.4
+        vx -= outX * k
+        vz -= outZ * k
       }
-      const l2 = Math.hypot(dx, dz) || 1
-      desiredX = (dx / l2) * a.speed
-      desiredZ = (dz / l2) * a.speed
+
+      // ── 막힘 탈출 ───────────────────────────────────────────────────
+      // 차선 유지 힘과 장애물이 팽팽해지면(벽에 대고 제자리걸음) 차선을 포기하고
+      // 장애물을 돌아 나간다. 판정에 반드시 히스테리시스를 둔다 —
+      // 예전엔 거리 경계(3.0m)에서 매 프레임 조건이 켜졌다 꺼져 방향이 반대로
+      // 뒤집혔고, 그 진동 때문에 한 발짝도 못 나아갔다(실측으로 확인).
+      const wantV = Math.hypot(vx, vz)
+      if (wantV > 1.0 && this.speedNow < Math.max(0.9, wantV * 0.45)) {
+        this.blockedT = Math.min(1.5, this.blockedT + dt)
+      } else {
+        this.blockedT = Math.max(0, this.blockedT - dt * 3)
+      }
+      if (this.blockedT > 0.35 && this.escapeT <= 0 && this._nearObstacle && this._obstacleGap < 2.8) {
+        this.escapeT = 0.7
+        this._escapeSgn = this._sides.get(this._nearObstacle) ?? 1
+      }
+      if (this.escapeT > 0) {
+        this.escapeT = Math.max(0, this.escapeT - dt)
+        const o = this._nearObstacle
+        if (o) {
+          const ox = t.x - o.x
+          const oz = t.z - o.z
+          const d = Math.hypot(ox, oz) || 1
+          const nx = ox / d
+          const nz = oz / d
+          const sgn = this._escapeSgn ?? 1
+          // 장애물에서 비켜나며(바깥) 옆으로 돌고, 동시에 무대 안쪽으로도 향한다
+          // (코너에 갇히지 않게 — 차선 쪽 성분 0.5)
+          vx = (nx * 0.8 - nz * sgn * 0.7 - outX * 0.5) * sBase
+          vz = (nz * 0.8 + nx * sgn * 0.7 - outZ * 0.5) * sBase
+        }
+      }
+
+      // 속도 상한 — 따라잡기 가속까지 허용하되 폭주하지 않게
+      const vmax = sBase + 3.0
+      const vm = Math.hypot(vx, vz)
+      if (vm > vmax) {
+        vx = (vx / vm) * vmax
+        vz = (vz / vm) * vmax
+      }
+      desiredX = vx
+      desiredZ = vz
 
       // 장애물을 정면으로 마주치면 실제 점프/넘기 모션으로 통과한다
       // (너무 자주 걸리면 멈칫거리므로 거리·속도 조건과 쿨다운을 보수적으로)
@@ -505,6 +580,11 @@ export class BlobCharacter {
 
     const hv = Math.hypot(v.x, v.z)
     this.speedNow = hv
+    // '제자리 판정' — 0.15m/s 미만이 0.3초 이상 이어질 때만 정지로 본다.
+    // (예전 0.4/0.9 두 문턱 히스테리시스는 밀집 구역에서 속도가 흔들리면
+    //  run↔idle 를 계속 뒤집어 모션이 부들부들 떨렸다)
+    if (hv < 0.15) this.slowT += dt
+    else this.slowT = 0
     // 방향은 '튀는 물리 속도'가 아니라 감쇠된 속도로 정한다(고개·몸통 좌우 떨림 제거).
     // vault/roll 중에도 회전을 허용해 장애물을 돌아가며 넘는다.
     if (sv > 0.25) {
@@ -530,8 +610,8 @@ export class BlobCharacter {
 
     // ── 애니메이션 ──────────────────────────────────────────────────────
     if (this.phase === null && !this.celebrating && this.stun <= 0) {
-      // run ↔ idle 히스테리시스(idle→run 은 0.9 초과, run→idle 은 0.4 미만에서만)
-      const next = this.state === 'run' ? (hv < 0.4 ? 'idle' : 'run') : hv > 0.9 ? 'run' : 'idle'
+      // 목표 이동 중이면 항상 run — 제자리에서 실제로 서 있을 때만(0.3초) idle
+      const next = this.slowT >= 0.3 ? 'idle' : 'run'
       if (next !== this.state) this.setState(next, 0.18)
       if (this.state === 'run') {
         // 재생속도도 감쇠된 속도에서 — 물리 속도가 튀면 다리 떨림으로 보인다
