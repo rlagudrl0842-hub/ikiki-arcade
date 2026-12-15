@@ -5,16 +5,16 @@
 //   · 캡처/검수 모드:   /pilot/index.html?deterministic=1&n=36&seed=20261224
 //     → rAF 대신 window.PILOT.tick(1/30) 로 한 프레임씩 정확히 진행시킨다.
 import * as THREE from 'three'
-import {PilotRenderer} from './engine/core.js?v=20261216d'
-import {AssetLibrary} from './engine/assets.js?v=20261216d'
-import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216d'
-import {Stage} from './engine/stage.js?v=20261216d'
-import {FX} from './engine/fx.js?v=20261216d'
-import {Sfx} from './engine/audio.js?v=20261216d'
-import {CameraRig} from './engine/camera.js?v=20261216d'
-import {Hud} from './engine/hud.js?v=20261216d'
-import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216d'
-import {mulberry32} from './engine/crowd.js?v=20261216d'
+import {PilotRenderer} from './engine/core.js?v=20261216e'
+import {AssetLibrary} from './engine/assets.js?v=20261216e'
+import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216e'
+import {Stage} from './engine/stage.js?v=20261216e'
+import {FX} from './engine/fx.js?v=20261216e'
+import {Sfx} from './engine/audio.js?v=20261216e'
+import {CameraRig} from './engine/camera.js?v=20261216e'
+import {Hud} from './engine/hud.js?v=20261216e'
+import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216e'
+import {mulberry32} from './engine/crowd.js?v=20261216e'
 
 const params = new URLSearchParams(location.search)
 const DETERMINISTIC = params.has('deterministic')
@@ -113,7 +113,7 @@ async function boot() {
 
   const api = {
     ready: true,
-    version: 'pilot-v1',
+    version: 'pilot-v2-20261216e',
     tick(dt = 1 / 30) {
       step(dt)
       return {time: game.time, hits: game.hits, survivors: game.survivors}
@@ -133,6 +133,17 @@ async function boot() {
       step(seconds)
       return game.time
     },
+    // 검수용: 여러 프레임을 원하는 dt 로 돌리고 프레임별 위치를 돌려준다
+    // (138Hz 모니터 재현 — 보간/끊김 측정)
+    run(seconds = 1, dt = 1 / 138) {
+      const frames = []
+      const n = Math.max(1, Math.round(seconds / dt))
+      for (let i = 0; i < n; i++) {
+        step(dt)
+        frames.push({t: +game.time.toFixed(4), s: game.snapshot(), steps: physics.stepsLast, a: +physics.alpha.toFixed(3)})
+      }
+      return frames
+    },
     setShot(name) {
       if (name === 'free') paused = true
     },
@@ -149,10 +160,13 @@ async function boot() {
     },
     stats: () => ({
       time: +game.time.toFixed(3),
+      simTime: +game.simTime.toFixed(3),
       hits: game.hits,
       survivors: game.survivors,
       shot: game.shotIndex,
       characters: game.characters.length,
+      steps: physics.stepsLast,
+      alpha: +physics.alpha.toFixed(3),
       calls: renderer.renderer.info.render.calls,
       triangles: renderer.renderer.info.render.triangles,
       particles: fx.parts.length

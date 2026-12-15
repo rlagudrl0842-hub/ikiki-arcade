@@ -13,11 +13,89 @@
 // 속도 제어'로 한다. 모션은 전부 뼈대 애니메이션이 담당한다.
 import * as THREE from 'three'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
-import {measure} from './assets.js'
+import {measure} from './assets.js?v=20261216e'
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const damp = (k, dt) => 1 - Math.exp(-k * dt)
 const FPS = 30
+
+// 루프 클립(Idle/Run) 이음매·루트 이동 보정 ─────────────────────────────────
+// Meshy 클립에는 Hips(루트 본) 위치 트랙에 XZ 이동이 구워져 있고, 마지막 프레임이
+// 첫 프레임과 정확히 일치하지 않는다. 그래서 루프가 되감길 때몸이 옆으로 튀고
+// 제자리걸음처럼 보였다. 루트 본의 XZ 변화량만 지우고(평균 위치는 유지),
+// 클립 마지막 구간을 첫 프레임 값으로 수렴시켜 되감기 순간을 끊김 없게 만든다.
+function splitTrack(name) {
+  const i = name.lastIndexOf('.')
+  return i < 0 ? [name, ''] : [name.slice(0, i), name.slice(i + 1)]
+}
+const ROOT_BONE = /(^|[\/|])(Hips|Root|Armature)$/i
+
+function makeLoopSeamless(clip) {
+  // 클립은 36명이 함께 쓰므로(gltf.animations 공유) 한 번만 보정한다
+  if (clip._loopFixed) return clip
+  clip._loopFixed = true
+  for (const track of clip.tracks) {
+    const [node, prop] = splitTrack(track.name)
+    const size = track.getValueSize()
+    const n = track.times.length
+    const v = track.values
+    if (!n || !size || n < 2) continue
+
+    // (1) 루트 본의 XZ 이동 성분 제거 — 제자리에서 도는 클립이므로 좌우/앞뒤 드리프트는
+    //     군중 이동과 겹쳐 '옆으로 흔들리는 떨림'으로 보인다. 평균 위치는 유지해 모델이
+    //     콜라이더에서 벗어나지 않게 한다.
+    if (prop === 'position' && size === 3 && ROOT_BONE.test(node)) {
+      let mx = 0
+      let mz = 0
+      for (let i = 0; i < n; i++) {
+        mx += v[i * 3]
+        mz += v[i * 3 + 2]
+      }
+      mx /= n
+      mz /= n
+      for (let i = 0; i < n; i++) {
+        v[i * 3] = mx
+        v[i * 3 + 2] = mz
+      }
+    }
+
+    // (2) 이음매: Run_02 는 마지막 프레임이 첫 프레임과 다르다(다리 17°, 골반 0.42).
+    //     그대로 두면 0.7초마다 되감기는 순간 포즈가 한번에 튄다('뚝뚝').
+    //     차이를 클립 전체에 나누어 실으면 클립 구간별 동작·포즈는 그대로 두고 시작과 끝이
+    //     정확히 맞아떨어진다(Idle 처럼 이미 맞는 클립은 건드리지 않는다).
+    //     회전은 짧은 호(slerp)로, 위치는 성분별 선형으로 나눠 싣는다.
+    if (size === 4) {
+      const q0 = new THREE.Quaternion().fromArray(v, 0)
+      const ql = new THREE.Quaternion().fromArray(v, (n - 1) * 4)
+      if (Math.abs(q0.dot(ql)) > 0.999999) continue   // 이미 붙어 있음(Idle)
+      // delta = first * last⁻¹ : last 를 first 로 되돌리는 회전
+      const delta = ql.clone().invert().premultiply(q0).normalize()
+      for (let i = 1; i < n; i++) {
+        const qk = new THREE.Quaternion().fromArray(v, i * 4)
+        qk.premultiply(new THREE.Quaternion().identity().slerp(delta, i / (n - 1)))
+        qk.normalize().toArray(v, i * 4)
+      }
+      continue
+    }
+
+    const first = new Array(size)
+    for (let k = 0; k < size; k++) first[k] = v[k]
+    let diff = 0
+    for (let k = 0; k < size; k++) {
+      const dd = Math.abs(first[k] - v[(n - 1) * size + k])
+      if (dd > diff) diff = dd
+    }
+    if (diff < 1e-3) continue
+    const delta = new Array(size)   // 마지막 프레임 → 첫 프레임 차이
+    for (let k = 0; k < size; k++) delta[k] = first[k] - v[(n - 1) * size + k]
+    for (let i = 1; i < n; i++) {
+      const w = i / (n - 1)
+      for (let k = 0; k < size; k++) v[i * size + k] += delta[k] * w
+    }
+  }
+  clip.resetDuration?.()
+  return clip
+}
 
 // 클립 이름 → 상태 키 (Meshy GLB 이름 규칙)
 const CLIP_KEYS = [
@@ -78,7 +156,7 @@ export class BlobCharacter {
         const [s, e] = WINDOW[key]
         c = THREE.AnimationUtils.subclip(clip, `${key}_clip`, Math.round(s * FPS), Math.round(e * FPS), FPS)
       }
-      const action = this.mixer.clipAction(c)
+      const action = this.mixer.clipAction(ONESHOT.has(key) ? c : makeLoopSeamless(c))
       if (ONESHOT.has(key)) {
         action.setLoop(THREE.LoopOnce, 1)
         action.clampWhenFinished = key === 'fall'   // 넘어진 자세 유지
@@ -110,10 +188,25 @@ export class BlobCharacter {
     this.lean = 0
     this.yaw = agent.yaw0 ?? 0
     this.speedNow = 0
+    this.runRate = 1           // 달리기 클립 재생속도(부드럽게 따라간다)
     this.prevVy = 0
     this.hitCount = 0
     this._vaultCool = 0
     this._rollCool = 0
+
+    // 위치 보간/스무딩 상태
+    this.pos = {x: agent.spawn.x, y: 0, z: agent.spawn.z}   // 물리 원본(조향·분리 계산용)
+    this.renderPos = new THREE.Vector3()                   // 보간+댐핑된 표시 위치
+    this._renderInit = false
+    this._physics = null
+    this._rec = null
+
+    // 조향 안정화 상태 — 군중 밀집·장애물 앞에서 진동하지 않도록
+    this.sepX = 0
+    this.sepZ = 0
+    this._sides = new Map()    // 장애물별로 돌아갈 쪽(좌/우)을 기억
+    this._obstacleGap = Infinity
+    this._nearObstacle = null
 
     this.mixer.addEventListener('finished', (e) => this._finished(e.action))
 
@@ -132,21 +225,44 @@ export class BlobCharacter {
     })
     this._body = body
     this.body = body
+    this._physics = physics
+    this._rec = physics.trackBody(body)   // 렌더 보간용 prev/curr 기록
     physics.register({kind: 'character', character: this}, col)
+    const p = body.translation()
+    this.pos.x = p.x
+    this.pos.y = p.y
+    this.pos.z = p.z
+    this.renderPos.set(p.x, p.y - (this.halfHeight + this.radius), p.z)
+    this._renderInit = true
     return body
   }
 
+  // 경기장 밖으로 밀려나 되돌릴 때처럼 위치를 순간이동시키면
+  // 보간 기록도 그 자리로 맞춰 캐릭터가 미끄러져 지나가지 않게 한다.
+  teleportSnap() {
+    if (this._physics && this._rec) this._physics.snapBody(this._rec)
+    const p = this._body?.translation()
+    if (p) {
+      this.pos.x = p.x
+      this.pos.y = p.y
+      this.pos.z = p.z
+      this.renderPos.set(p.x, p.y - (this.halfHeight + this.radius), p.z)
+      this.sepX = 0
+      this.sepZ = 0
+    }
+  }
+
   // ── 상태 전환 ───────────────────────────────────────────────────────────
-  setState(name, fade = 0.22, {timeScale = 1, restart = false} = {}) {
+  setState(name, fade = 0.22, {timeScale = null, restart = false} = {}) {
     const next = this.actions[name]
     if (!next) return
     if (this.state === name && !restart) {
-      next.setEffectiveTimeScale(timeScale)
+      if (timeScale != null) next.setEffectiveTimeScale(timeScale)
       return
     }
     const prev = this.actions[this.state]
     next.enabled = true
-    next.setEffectiveTimeScale(timeScale)
+    next.setEffectiveTimeScale(timeScale ?? 1)
     next.setEffectiveWeight(1)
     if (restart || ONESHOT.has(name)) next.reset()
     next.play()
@@ -178,7 +294,11 @@ export class BlobCharacter {
 
   _locomote(fade = 0.2) {
     if (this.celebrating) return this.setState('victory', fade, {restart: true})
-    this.setState(this.speedNow > 0.7 ? 'run' : 'idle', fade)
+    // 히스테리시스 — 0.7 하나짜리 경계는 속도가 그 근처에 머물면 매 프레임
+    // run↔idle 를 뒤집어 모션이 부들부들 떨린다.
+    const hv = this.speedNow
+    const want = hv > 0.9 ? 'run' : hv < 0.4 ? 'idle' : this.state === 'run' ? 'run' : 'idle'
+    this.setState(want, fade)
   }
 
   // 장애물에 맞음 — 물리 임펄스 + 실제 피격/넘어짐 모션
@@ -236,6 +356,9 @@ export class BlobCharacter {
     const a = this.agent
     const t = body.translation()
     const v = body.linvel()
+    this.pos.x = t.x
+    this.pos.y = t.y
+    this.pos.z = t.z
 
     this._vaultCool = Math.max(0, this._vaultCool - dt)
     this._rollCool = Math.max(0, this._rollCool - dt)
@@ -276,9 +399,15 @@ export class BlobCharacter {
           const push = (range - d) / range
           const nx = ox / d
           const nz = oz / d
-          const side = nx * -dz + nz * dx >= 0 ? 1 : -1
-          dx += (nx * 1.6 + -dz * side * 1.15) * push
-          dz += (nz * 1.6 + dx * side * 1.15) * push
+          // 옆으로 돌아갈 쪽(접선 방향)의 부호를 장애물별로 기억한다.
+          // 매 프레임 부호를 다시 계산하면 장애물 정면에서 좌우로 뒤집히며 제자리 진동한다.
+          const dotT = -dx * nz + dz * nx
+          let sgn = this._sides.get(o) ?? 1
+          if (dotT > 0.15) sgn = 1
+          else if (dotT < -0.15) sgn = -1
+          this._sides.set(o, sgn)
+          dx += (nx * 1.5 - nz * sgn * 1.2) * push
+          dz += (nz * 1.5 + nx * sgn * 1.2) * push
         }
         if (d < (this._obstacleGap ?? Infinity)) {
           this._obstacleGap = d
@@ -287,8 +416,15 @@ export class BlobCharacter {
       }
 
       if (separation) {
-        dx += separation.x
-        dz += separation.z
+        // 이웃 분리힘을 한 번에 더하면 밀집 구역에서 좌우로 떨린다. 1차 저역통과로 부드럽게.
+        const k = damp(16, dt)
+        this.sepX += (separation.x - this.sepX) * k
+        this.sepZ += (separation.z - this.sepZ) * k
+        dx += clamp(this.sepX, -1.8, 1.8)
+        dz += clamp(this.sepZ, -1.8, 1.8)
+      } else {
+        this.sepX = 0
+        this.sepZ = 0
       }
 
       const rad = Math.hypot(t.x, t.z)
@@ -320,7 +456,38 @@ export class BlobCharacter {
     }
 
     // ── 위치/회전 반영 ──────────────────────────────────────────────────
-    this.group.position.set(t.x, t.y - (this.halfHeight + this.radius), t.z)
+    // 물리 스텝 사이를 alpha 로 보간하고, 그 위에 가벼운 1차 저역통과(댐핑)를 걸어
+    // 캡슐 미세 충돌 떨림(부들부들)을 화면에서 지운다.
+    let rx = t.x
+    let ry = t.y
+    let rz = t.z
+    if (this._physics && this._rec) {
+      const al = this._physics.alpha
+      const pr = this._rec.prev
+      const cu = this._rec.curr
+      rx = pr.x + (cu.x - pr.x) * al
+      ry = pr.y + (cu.y - pr.y) * al
+      rz = pr.z + (cu.z - pr.z) * al
+    }
+    ry -= this.halfHeight + this.radius
+    const rp = this.renderPos
+    if (!this._renderInit) {
+      rp.set(rx, ry, rz)
+      this._renderInit = true
+    } else {
+      const ddx = rx - rp.x
+      const ddy = ry - rp.y
+      const ddz = rz - rp.z
+      if (ddx * ddx + ddy * ddy + ddz * ddz > 2.25) {
+        rp.set(rx, ry, rz)               // 1.5m 이상 점프(순간이동)는 그대로 따라간다
+      } else {
+        const f = damp(110, dt)          // 고주파 떨림만 깎고 이동은 그대로 따라간다
+        rp.x += ddx * f
+        rp.y += ddy * f
+        rp.z += ddz * f
+      }
+    }
+    this.group.position.copy(rp)
 
     const hv = Math.hypot(v.x, v.z)
     this.speedNow = hv
@@ -347,8 +514,15 @@ export class BlobCharacter {
 
     // ── 애니메이션 ──────────────────────────────────────────────────────
     if (this.phase === null && !this.celebrating && this.stun <= 0) {
-      this.setState(hv > 0.7 ? 'run' : 'idle', 0.25)
-      if (this.state === 'run') this.actions.run.setEffectiveTimeScale(clamp(hv / 3.0, 0.8, 1.9))
+      // run ↔ idle 히스테리시스(idle→run 은 0.9 초과, run→idle 은 0.4 미만에서만)
+      const next = this.state === 'run' ? (hv < 0.4 ? 'idle' : 'run') : hv > 0.9 ? 'run' : 'idle'
+      if (next !== this.state) this.setState(next, 0.18)
+      if (this.state === 'run') {
+        // 재생속도도 계단처럼 튀지 않게 따라가게(제자리걸음 느낌 방지)
+        const want = clamp(hv / 3.0, 0.8, 1.9)
+        this.runRate += (want - this.runRate) * damp(6, dt)
+        this.actions.run.setEffectiveTimeScale(this.runRate)
+      }
     }
     this.mixer.update(dt)
   }

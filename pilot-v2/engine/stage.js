@@ -21,6 +21,7 @@ export const ARENA = {
 }
 
 const deg = (d) => (d * Math.PI) / 180
+const UP = new THREE.Vector3(0, 1, 0)
 
 export class Stage {
   constructor({lib, scene, physics, rand = Math.random}) {
@@ -326,14 +327,20 @@ export class Stage {
             half: {x: 3.9 * arm.s * scale, y: 0.22, z: 0.3 * arm.s * scale},
             entity: ent
           })
-          this.moving.push((dt, t) => {
-            const ang = phase + t * speed
-            pivot.rotation.y = ang
-            kin.setPose({x, y: arm.y, z}, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang))
+          const armAngle = (t) => phase + t * speed
+          this.moving.push({
+            // 화면은 렌더 프레임마다, 물리 기구는 고정 스텝마다 갱신한다
+            // (물리 스텝은 1/60 고정이라 렌더 주기로 자세를 주면 스텝당 이동량이 튄다)
+            visual: (dt, t) => {
+              pivot.rotation.y = armAngle(t)
+            },
+            physics: (t) => {
+              kin.setPose({x, y: arm.y, z}, new THREE.Quaternion().setFromAxisAngle(UP, armAngle(t)))
+            }
           })
         } else {
           // 머리 위로 지나가는 높은 팔(시각 전용) — 속도만 다르게
-          this.moving.push((dt, t) => { pivot.rotation.y = phase - t * speed * 1.35 })
+          this.moving.push({visual: (dt, t) => { pivot.rotation.y = phase - t * speed * 1.35 }})
         }
       }
       this.avoid.push({x, z, r: 1.35 * scale, avoid: 2.7})
@@ -372,12 +379,16 @@ export class Stage {
         offset: {x: 0, y: -4.45, z: 0},
         entity: ent
       })
-      this.moving.push((dt, t) => {
-        const angZ = Math.sin(t * speed + phase) * amp
-        pivot.rotation.z = angZ
-        const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry)
-        const qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), angZ)
-        kin.setPose({x, y: hinge, z}, qy.multiply(qz))
+      const hammerAngle = (t) => Math.sin(t * speed + phase) * amp
+      this.moving.push({
+        visual: (dt, t) => {
+          pivot.rotation.z = hammerAngle(t)
+        },
+        physics: (t) => {
+          const qy = new THREE.Quaternion().setFromAxisAngle(UP, ry)
+          const qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), hammerAngle(t))
+          kin.setPose({x, y: hinge, z}, qy.multiply(qz))
+        }
       })
       this.avoid.push({x, z, r: 1.7, avoid: 2.6})
     }
@@ -398,8 +409,14 @@ export class Stage {
     this.group.add(log)
   }
 
+  // 렌더 프레임마다: 시각 연출(회전·애니메이션)만
   update(dt, t) {
-    for (const fn of this.moving) fn(dt, t)
+    for (const m of this.moving) m.visual?.(dt, t)
     for (const fn of this.animated) fn(dt, t)
+  }
+
+  // 물리 고정 스텝마다: kinematic 장애물의 실제 충돌 자세
+  syncPhysics(t) {
+    for (const m of this.moving) m.physics?.(t)
   }
 }

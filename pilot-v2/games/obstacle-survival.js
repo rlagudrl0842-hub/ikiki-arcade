@@ -6,8 +6,8 @@
 //   · 맞으면 Rapier 임펄스로 날아가 구르고, 1초 뒤 벌떡 일어나 다시 달린다
 //   · 카메라는 5개 샷(원경·군중 추적·통나무·해머·피날레)을 15초 주기로 오간다
 import * as THREE from 'three'
-import {buildCrowd, mulberry32} from '../engine/crowd.js'
-import {BlobCharacter} from '../engine/character.js'
+import {buildCrowd, mulberry32} from '../engine/crowd.js?v=20261216e'
+import {BlobCharacter} from '../engine/character.js?v=20261216e'
 
 // v2 — Meshy Pro 로 새로 만든 매끄러운 젤리 캐릭터 4종(각 9개 모션 클립 병합 GLB).
 // 색조(tint)만 바꿔 36명을 6가지 파스텔 베리에이션으로 나눈다.
@@ -34,7 +34,8 @@ export class ObstacleSurvival {
     this.rig = rig
     this.hud = hud
     this.rand = mulberry32(seed)
-    this.time = 0
+    this.time = 0          // 화면 기준 시간(렌더 프레임마다 증가)
+    this.simTime = 0       // 물리 고정 스텝 기준 시간(kinematic 장애물 자세용)
     this.characters = []
     this.hitstop = 0
     this.hits = 0
@@ -158,17 +159,27 @@ export class ObstacleSurvival {
   // ── 프레임 ──────────────────────────────────────────────────────────────
   update(dt, realDt) {
     this.time += dt
+    // 물리는 고정 1/60 스텝으로 돌리고, 스텝마다 kinematic 장짜물을 같이 갱신한다.
+    // (렌더 주기로 자세를 덮어쓰면 스텝당 이동량이 렌더 fps 에 따라 튤어 충돌이 튄다)
+    this.physics.step(
+      dt,
+      (a, b) => this.onCollision(a, b),
+      (stepDt) => {
+        this.simTime += stepDt
+        this.stageRef?.syncPhysics(this.simTime)
+      }
+    )
     this.stageRef?.update(dt, this.time)
-    this.physics.step(dt, (a, b) => this.onCollision(a, b))
 
     const obstacles = this.stageRef?.avoid || []
     // 이웃 분리 — 겹치지도, 한 줄로 서지도 않게 미는 힘을 조향에 더한다
+    // (화면 보간 위치가 아닌 물리 원본 위치로 계산한다 — 밀집 구역 피드백 진동 방지)
     const n = this.characters.length
     const px = new Float32Array(n)
     const pz = new Float32Array(n)
     for (let i = 0; i < n; i++) {
-      px[i] = this.characters[i].group.position.x
-      pz[i] = this.characters[i].group.position.z
+      px[i] = this.characters[i].pos.x
+      pz[i] = this.characters[i].pos.z
     }
     const sep = {x: 0, z: 0}
     for (let i = 0; i < n; i++) {
@@ -203,6 +214,7 @@ export class ObstacleSurvival {
         const v = c.body.linvel()
         c.body.setLinvel({x: v.x * 0.2, y: Math.max(0, v.y), z: v.z * 0.2}, true)
         c.stun = Math.min(c.stun, 0.05)
+        c.teleportSnap()   // 보간 기록·화면 위치도 그 자리로 맞춤(미끄러짐 방지)
       }
     }
 
