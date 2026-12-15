@@ -127,19 +127,7 @@ export class ObstacleSurvival {
     char.knock(dir, strength, {source})
     const p = char.group.position
     const pan = clamp(p.x / 16, -1, 1)
-    this.fx.burst({x: p.x, y: 0.9, z: p.z}, {
-      count: 10 + Math.round(strength * 6),
-      color: source === 'hammer' ? 0xfff0c0 : 0xffcf7a,
-      speed: 4.5 + strength * 2,
-      up: 3.2 + strength,
-      size: 0.09,
-      life: 0.75
-    })
-    this.fx.ring({x: p.x, y: 0.05, z: p.z}, {scale: 2.2 + strength * 1.2, life: 0.45})
-    this.fx.dust({x: p.x, y: 0.1, z: p.z}, {scale: 2.0 + strength})
     this.sfx.impact(strength, pan)
-    this.rig.addTrauma(0.20 + strength * 0.14)
-    this.hitstop = Math.max(this.hitstop, 0.055 + strength * 0.02)
     this.hits++
     this.lastHit = {t: this.time, source, strength}
     if (this.hud && this.rand() < 0.28) {
@@ -158,18 +146,13 @@ export class ObstacleSurvival {
     }
   }
 
-  // ── 카메라 연출 (어지럽지 않은 부드러운 방송 오빗) ─────────────────────
+  // ── 카메라 연출 (고정 방송 뷰 — 흔들림·회전 없음) ──────────────────────
   _directCamera() {
-    const t = this.time
     const snap = this.shotIndex === -1
     this.shotIndex = 0
-    // 경기장 전체가 한눈에 들어오는 편안한 오빗 (급격한 컷 전환·개인 추적 회전 없음)
-    const a = 0.55 + t * 0.085
-    const r = 18.2 + Math.sin(t * 0.22) * 2.2
-    const y = 6.8 + Math.cos(t * 0.18) * 1.4
-    this._camPos.set(Math.sin(a) * r, y, Math.cos(a) * r)
-    this._look.set(0, 1.35, 0)
-    this.rig.setPose({pos: this._camPos, look: this._look, fov: 43, posLag: 4.5, lookLag: 6, snap})
+    this._camPos.set(0, 11.5, 20.5)
+    this._look.set(0, 1.0, 0)
+    this.rig.setPose({pos: this._camPos, look: this._look, fov: 42, posLag: 6, lookLag: 8, snap})
   }
 
   // ── 프레임 ──────────────────────────────────────────────────────────────

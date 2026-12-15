@@ -5,16 +5,16 @@
 //   · 캡처/검수 모드:   /pilot/index.html?deterministic=1&n=36&seed=20261224
 //     → rAF 대신 window.PILOT.tick(1/30) 로 한 프레임씩 정확히 진행시킨다.
 import * as THREE from 'three'
-import {PilotRenderer} from './engine/core.js'
-import {AssetLibrary} from './engine/assets.js'
-import {PhysicsWorld, initRapier} from './engine/physics.js'
-import {Stage} from './engine/stage.js'
-import {FX} from './engine/fx.js'
-import {Sfx} from './engine/audio.js'
-import {CameraRig} from './engine/camera.js'
-import {Hud} from './engine/hud.js'
-import {ObstacleSurvival} from './games/obstacle-survival.js'
-import {mulberry32} from './engine/crowd.js'
+import {PilotRenderer} from './engine/core.js?v=20261216c'
+import {AssetLibrary} from './engine/assets.js?v=20261216c'
+import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216c'
+import {Stage} from './engine/stage.js?v=20261216c'
+import {FX} from './engine/fx.js?v=20261216c'
+import {Sfx} from './engine/audio.js?v=20261216c'
+import {CameraRig} from './engine/camera.js?v=20261216c'
+import {Hud} from './engine/hud.js?v=20261216c'
+import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216c'
+import {mulberry32} from './engine/crowd.js?v=20261216c'
 
 const params = new URLSearchParams(location.search)
 const DETERMINISTIC = params.has('deterministic')
