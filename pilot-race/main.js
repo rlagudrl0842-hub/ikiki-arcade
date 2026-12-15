@@ -22,7 +22,8 @@ const params = new URLSearchParams(location.search)
 const DETERMINISTIC = params.has('deterministic')
 const COUNT = Number(params.get('n') || 30)
 const SEED = Number(params.get('seed') || 20261224)
-const QUALITY = params.get('q') || 'high'
+// 폰(작은 화면)은 기본 저사양 — 픽셀비 1 · 그림자 1024 로 시작해 프레임을 지킨다
+const QUALITY = params.get('q') || (window.innerWidth < 820 ? 'low' : 'high')
 const FPS_FLOOR = Number(params.get('fpsFloor') || 35)
 if (params.has('debug')) window.__THREE = THREE
 
