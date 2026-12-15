@@ -5,16 +5,16 @@
 //   · 캡처/검수 모드:   /pilot/index.html?deterministic=1&n=36&seed=20261224
 //     → rAF 대신 window.PILOT.tick(1/30) 로 한 프레임씩 정확히 진행시킨다.
 import * as THREE from 'three'
-import {PilotRenderer} from './engine/core.js?v=20261216c'
-import {AssetLibrary} from './engine/assets.js?v=20261216c'
-import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216c'
-import {Stage} from './engine/stage.js?v=20261216c'
-import {FX} from './engine/fx.js?v=20261216c'
-import {Sfx} from './engine/audio.js?v=20261216c'
-import {CameraRig} from './engine/camera.js?v=20261216c'
-import {Hud} from './engine/hud.js?v=20261216c'
-import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216c'
-import {mulberry32} from './engine/crowd.js?v=20261216c'
+import {PilotRenderer} from './engine/core.js?v=20261216d'
+import {AssetLibrary} from './engine/assets.js?v=20261216d'
+import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216d'
+import {Stage} from './engine/stage.js?v=20261216d'
+import {FX} from './engine/fx.js?v=20261216d'
+import {Sfx} from './engine/audio.js?v=20261216d'
+import {CameraRig} from './engine/camera.js?v=20261216d'
+import {Hud} from './engine/hud.js?v=20261216d'
+import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216d'
+import {mulberry32} from './engine/crowd.js?v=20261216d'
 
 const params = new URLSearchParams(location.search)
 const DETERMINISTIC = params.has('deterministic')
@@ -84,12 +84,16 @@ async function boot() {
   let fpsFrames = 0
   function frame(now) {
     if (DETERMINISTIC) return
-    const real = Math.min(0.05, (now - last) / 1000)
+    // rAF 타임스탬프가 직전 기록보다 되감기는 경우가 있어(느린 렌더에서 발생) 음수를 0으로 막는다.
+    const raw = Math.max(0, (now - last) / 1000)
     last = now
-    fpsAcc += real
+    // 시뮬레이션은 한 프레임에 최대 50ms까지만 전진(탭 복귀·끊김 시 폭주 방지)
+    const real = Math.min(0.05, raw)
+    // FPS는 상한을 씌우지 않은 실제 경과 시간으로 계산해야 20 미만도 정확히 나온다
+    fpsAcc += raw
     fpsFrames++
     if (fpsAcc >= 0.5) {
-      hud.set({time: game.time, alive: game.survivors, total: game.characters.length, fps: fpsFrames / fpsAcc})
+      hud.set({time: game.time, alive: game.survivors, total: game.characters.length, fps: fpsAcc > 0 ? fpsFrames / fpsAcc : null})
       fpsAcc = 0
       fpsFrames = 0
     }

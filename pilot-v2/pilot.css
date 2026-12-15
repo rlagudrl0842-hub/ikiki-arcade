@@ -74,3 +74,19 @@ html, body {
 #loading .bar i { display: block; height: 100%; width: 0%; background: var(--lime); transition: width 0.25s ease; }
 #loading .t { font-size: 13px; letter-spacing: 0.16em; font-weight: 800; color: rgba(255,255,255,0.72); }
 #loading .e { color: #ff8b9b; font-size: 12px; max-width: 70vw; text-align: center; white-space: pre-wrap; }
+
+/* ── 모바일(세로) HUD: FPS까지 3개 지표가 화면 안에 들어오도록 축소 ────── */
+@media (max-width: 560px) {
+  .ph-top { padding: 12px 12px; gap: 8px; }
+  .ph-card { padding: 8px 10px; border-radius: 12px; }
+  .ph-left { padding: 8px 12px 9px 10px; border-left-width: 4px; }
+  .ph-round { font-size: 9px; letter-spacing: 0.16em; }
+  .ph-title { font-size: 15px; }
+  .ph-sub { display: none; }
+  .ph-right { gap: 8px; }
+  .ph-stat { min-width: 42px; }
+  .ph-stat b { font-size: 20px; }
+  .ph-stat span { font-size: 8px; letter-spacing: 0.1em; }
+  .ph-divider { height: 24px; }
+  .ph-feed { top: 76px; right: 12px; }
+}

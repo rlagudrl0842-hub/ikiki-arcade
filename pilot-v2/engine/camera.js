@@ -47,7 +47,9 @@ export class CameraRig {
   update(dt) {
     this._lastDt = dt
     this.t += dt
-    this.trauma = Math.max(0, this.trauma - this.traumaDecay * dt)
+    // 감쇠 경로에도 상한을 둔다 — dt 가 음수로 들어오면 trauma 가 1을 넘겨
+    // 흔들림(0.42 × trauma²)이 카메라를 경기장 밖으로 날려 화면이 검게 되는 것을 막는다.
+    this.trauma = clamp(this.trauma - this.traumaDecay * dt, 0, 1)
 
     // 트라우마 셰이크 — 축마다 다른 주기의 사인 합(노이즈 대용, 결정론적)
     const s = this.trauma * this.trauma
