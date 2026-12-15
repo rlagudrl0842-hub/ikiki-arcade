@@ -16,22 +16,23 @@ import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js'
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js'
 import {RGBELoader} from 'three/addons/loaders/RGBELoader.js'
 
-// 화질 예산 — 폰(행사장 QR 접속)에서는 shadowMapSize/msaa만 낮춰 쓴다.
+// 화질 예산 — 기본도 가볍고 부드럽게(직접 렌더 + 1024 그림자). ?bloom=1 일 때만 후처리 블룸 활성.
 export const QUALITY = {
-  high: {shadowMapSize: 2048, msaa: 4, bloom: {strength: 0.17, radius: 0.55, threshold: 1.02}, pixelRatio: 2},
-  low: {shadowMapSize: 1024, msaa: 0, bloom: {strength: 0.14, radius: 0.5, threshold: 1.05}, pixelRatio: 1.5}
+  high: {shadowMapSize: 1024, msaa: 0, bloom: {strength: 0.14, radius: 0.5, threshold: 1.05}, pixelRatio: 1.5},
+  low: {shadowMapSize: 1024, msaa: 0, bloom: {strength: 0.12, radius: 0.45, threshold: 1.08}, pixelRatio: 1.0}
 }
 
 export class PilotRenderer {
-  constructor(canvas, {quality = 'high', background = 0xe8d6bd, preserveDrawingBuffer = false} = {}) {
+  constructor(canvas, {quality = 'high', background = 0xe8d6bd, preserveDrawingBuffer = false, bloom = false} = {}) {
     this.canvas = canvas
     this.q = QUALITY[quality] || QUALITY.high
     this.qualityName = quality
+    this.useBloom = bloom
     this.background = new THREE.Color(background)
 
     const renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: false,          // 후처리 RT(MSAA)에서 처리한다
+      antialias: !bloom,
       alpha: false,
       stencil: false,
       preserveDrawingBuffer,
@@ -82,8 +83,8 @@ export class PilotRenderer {
     s.camera.far = 110
     s.bias = -0.0004
     s.normalBias = 0.028
-    s.radius = 2.2
-    s.blurSamples = 12
+    s.radius = 2.0
+    s.blurSamples = 4
     scene.add(sun)
     scene.add(sun.target)
     this.sun = sun
@@ -163,6 +164,7 @@ export class PilotRenderer {
 
   // ── 후처리 ──────────────────────────────────────────────────────────────
   _buildPost() {
+    if (!this.useBloom) return
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2())
     const rt = new THREE.WebGLRenderTarget(Math.max(2, size.x), Math.max(2, size.y), {
       type: THREE.HalfFloatType,
@@ -190,13 +192,16 @@ export class PilotRenderer {
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h, false)
-    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2())
-    this._composer.setSize(size.x, size.y)
-    this._bloom.setSize(size.x / 2, size.y / 2)
+    if (this._composer) {
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2())
+      this._composer.setSize(size.x, size.y)
+      this._bloom.setSize(size.x / 2, size.y / 2)
+    }
   }
 
   render() {
-    this._composer.render()
+    if (this._composer) this._composer.render()
+    else this.renderer.render(this.scene, this.camera)
   }
 
   dispose() {

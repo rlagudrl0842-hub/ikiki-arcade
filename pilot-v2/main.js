@@ -34,7 +34,7 @@ function progress(p, text) {
 
 async function boot() {
   const canvas = document.getElementById('view')
-  const renderer = new PilotRenderer(canvas, {quality: QUALITY, preserveDrawingBuffer: params.has('capture') || DETERMINISTIC})
+  const renderer = new PilotRenderer(canvas, {quality: QUALITY, preserveDrawingBuffer: params.has('capture') || DETERMINISTIC, bloom: params.has('bloom')})
   const scene = renderer.scene
   const lib = new AssetLibrary()
   const rand = mulberry32(SEED)
@@ -80,10 +80,19 @@ async function boot() {
   // ── 프레임 루프 ─────────────────────────────────────────────────────────
   let last = performance.now()
   let paused = false
+  let fpsAcc = 0
+  let fpsFrames = 0
   function frame(now) {
     if (DETERMINISTIC) return
     const real = Math.min(0.05, (now - last) / 1000)
     last = now
+    fpsAcc += real
+    fpsFrames++
+    if (fpsAcc >= 0.5) {
+      hud.set({time: game.time, alive: game.survivors, total: game.characters.length, fps: fpsFrames / fpsAcc})
+      fpsAcc = 0
+      fpsFrames = 0
+    }
     step(real)
     requestAnimationFrame(frame)
   }

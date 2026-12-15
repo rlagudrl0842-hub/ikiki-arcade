@@ -158,71 +158,18 @@ export class ObstacleSurvival {
     }
   }
 
-  // ── 카메라 연출 (15초 주기 5샷) ─────────────────────────────────────────
+  // ── 카메라 연출 (어지럽지 않은 부드러운 방송 오빗) ─────────────────────
   _directCamera() {
-    const t = this.time % 15
-    const idx = Math.min(4, Math.floor(t / 3))
-    const local = t - idx * 3
-    if (idx !== this.shotIndex) {
-      this.shotIndex = idx
-      this._snap = true
-    }
-    const delta = this._snap ? true : false
-    this._snap = false
-
-    const pos = this._camPos
-    const look = this._look
-    let fov = 42
-    let posLag = 5
-    let lookLag = 7
-
-    if (idx === 0) {
-      // 원경 — 군중이 겹치지 않고 흩어진 모습
-      const a = 0.62 + local * 0.075
-      const r = 20.5 - local * 1.1
-      pos.set(Math.sin(a) * r, 5.0 + local * 0.35, Math.cos(a) * r)
-      look.set(0, 2.3, 0)
-      fov = 42
-    } else if (idx === 1) {
-      // 군중 속 낮은 추적 — 캐릭터가 실제로 달리고 부딪히는 높이
-      const hero = this.characters[6]
-      const hp = hero.group.position
-      const yaw = hero.yaw
-      const fx = Math.sin(yaw)
-      const fz = Math.cos(yaw)
-      // 카메라가 펜스 밖으로 나가지 않게 안쪽으로 당긴다
-      const cx = hp.x - fx * 4.6 - fz * 1.6
-      const cz = hp.z - fz * 4.6 + fx * 1.6
-      const rad = Math.hypot(cx, cz)
-      const k = rad > 10.6 ? 10.6 / rad : 1
-      pos.set(cx * k, 2.35, cz * k)
-      look.set(hp.x + fx * 3.4, 0.95, hp.z + fz * 3.4)
-      fov = 47
-      posLag = 3.2
-      lookLag = 5
-    } else if (idx === 2) {
-      // 중앙 회전 팔 클로즈업
-      const a = 2.25 + local * 0.14
-      pos.set(Math.sin(a) * 9.6, 2.45 + local * 0.12, Math.cos(a) * 9.6)
-      look.set(0, 1.15, 0)
-      fov = 44
-      posLag = 2.6
-    } else if (idx === 3) {
-      // 렉킹볼 — 군중 사이를 쓸고 지나가는 큰 쇠공을 낮게 따라가는 앵글
-      pos.set(-2.0 + local * 0.4, 2.8 + local * 0.15, -6.5 + local * 0.2)
-      look.set(-7.0, 1.4, 6.5)
-      fov = 38
-      posLag = 3.0
-    } else {
-      // 피날레 — 크레인 아웃
-      const a = 2.85 + local * 0.26
-      const r = 13.6 + local * 1.6
-      pos.set(Math.sin(a) * r, 6.0 + local * 1.6, Math.cos(a) * r)
-      look.set(0, 1.5, 0)
-      fov = 45
-      posLag = 2.4
-    }
-    this.rig.setPose({pos, look, fov, posLag, lookLag, snap: delta})
+    const t = this.time
+    const snap = this.shotIndex === -1
+    this.shotIndex = 0
+    // 경기장 전체가 한눈에 들어오는 편안한 오빗 (급격한 컷 전환·개인 추적 회전 없음)
+    const a = 0.55 + t * 0.085
+    const r = 18.2 + Math.sin(t * 0.22) * 2.2
+    const y = 6.8 + Math.cos(t * 0.18) * 1.4
+    this._camPos.set(Math.sin(a) * r, y, Math.cos(a) * r)
+    this._look.set(0, 1.35, 0)
+    this.rig.setPose({pos: this._camPos, look: this._look, fov: 43, posLag: 4.5, lookLag: 6, snap})
   }
 
   // ── 프레임 ──────────────────────────────────────────────────────────────
