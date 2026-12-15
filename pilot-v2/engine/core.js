@@ -1,0 +1,207 @@
+// pilot/engine/core.js — 렌더러 코어 (파일럿 v1, 70종 공통 뼈대 후보)
+//
+// 이 모듈은 기존 engine/arena3d.js 와 완전히 분리된 새 엔진의 최상단이다.
+// 책임:
+//   1) WebGLRenderer 생성 + ACES 톤매핑 + 실시간 그림자(PCFSoft)
+//   2) HDRI(IBL) 환경광 — scene.environment / scene.background
+//   3) 태양 방향광(그림자 캐스터) + 하늘 보조광
+//   4) 후처리(EffectComposer + Bloom + OutputPass, MSAA)
+//   5) 크기 변경/렌더/해제
+//
+// 다른 게임(70종)도 이 클래스를 그대로 쓰고, 무대·규칙만 갈아끼우면 된다.
+import * as THREE from 'three'
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js'
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js'
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js'
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js'
+import {RGBELoader} from 'three/addons/loaders/RGBELoader.js'
+
+// 화질 예산 — 폰(행사장 QR 접속)에서는 shadowMapSize/msaa만 낮춰 쓴다.
+export const QUALITY = {
+  high: {shadowMapSize: 2048, msaa: 4, bloom: {strength: 0.17, radius: 0.55, threshold: 1.02}, pixelRatio: 2},
+  low: {shadowMapSize: 1024, msaa: 0, bloom: {strength: 0.14, radius: 0.5, threshold: 1.05}, pixelRatio: 1.5}
+}
+
+export class PilotRenderer {
+  constructor(canvas, {quality = 'high', background = 0xe8d6bd, preserveDrawingBuffer = false} = {}) {
+    this.canvas = canvas
+    this.q = QUALITY[quality] || QUALITY.high
+    this.qualityName = quality
+    this.background = new THREE.Color(background)
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,          // 후처리 RT(MSAA)에서 처리한다
+      alpha: false,
+      stencil: false,
+      preserveDrawingBuffer,
+      powerPreference: 'high-performance'
+    })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.q.pixelRatio))
+    renderer.setSize(window.innerWidth, window.innerHeight, false)
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.toneMapping = THREE.ACESFilmicToneMapping   // ← 기존 26차는 NoToneMapping 이었다
+    renderer.toneMappingExposure = 0.88
+    renderer.shadowMap.enabled = true                    // ← 기존 26차는 false
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.autoUpdate = true
+    this.renderer = renderer
+
+    this.scene = new THREE.Scene()
+    this.scene.background = this.background.clone()
+    // 원경을 공기 원근으로 눌러 깊이를 만든다. 색은 HDRI 지평선과 맞춘다.
+    this.scene.fog = new THREE.FogExp2(0xf3d9b4, 0.0031)
+
+    this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 900)
+    this.camera.position.set(0, 9, 26)
+
+    this._envRT = null
+    this._composer = null
+    this._bloom = null
+    this._clock = new THREE.Clock()
+    this._buildLights()
+    this._buildPost()
+  }
+
+  // ── 조명 ────────────────────────────────────────────────────────────────
+  _buildLights() {
+    const scene = this.scene
+
+    // 태양: 낮게 뜬 따뜻한 빛 → 길고 부드러운 그림자 (노을 파티 분위기)
+    const sun = new THREE.DirectionalLight(0xffd9a8, 2.15)
+    sun.position.set(-24, 20, -17)
+    sun.target.position.set(4, 0, 4)
+    sun.castShadow = true
+    const s = sun.shadow
+    s.mapSize.set(this.q.shadowMapSize, this.q.shadowMapSize)
+    s.camera.left = -30
+    s.camera.right = 30
+    s.camera.top = 30
+    s.camera.bottom = -30
+    s.camera.near = 1
+    s.camera.far = 110
+    s.bias = -0.0004
+    s.normalBias = 0.028
+    s.radius = 2.2
+    s.blurSamples = 12
+    scene.add(sun)
+    scene.add(sun.target)
+    this.sun = sun
+
+    // 하늘/지면 반사광 — IBL이 주광을 만들고, 이건 최저한의 채움광
+    const hemi = new THREE.HemisphereLight(0xbfd8ff, 0x7a6a52, 0.45)
+    scene.add(hemi)
+    this.hemi = hemi
+
+    // 무대 쪽을 살짝 밝히는 반사판(그림자 없음)
+    const bounce = new THREE.DirectionalLight(0xffc79a, 0.55)
+    bounce.position.set(18, 8, 22)
+    scene.add(bounce)
+    this.bounce = bounce
+  }
+
+  // ── 하늘 ────────────────────────────────────────────────────────────────
+  // HDRI는 '조명'으로만 쓰고, 배경은 노을 그라데이션 돔을 직접 그린다.
+  // (HDRI 지평선과 우리 대지가 어긋나 화면 위쪽에 검은 띠가 생기는 문제를 없앤다)
+  _buildSky() {
+    const geo = new THREE.SphereGeometry(600, 32, 20)
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        top: {value: new THREE.Color(0x2f6ab5)},
+        mid: {value: new THREE.Color(0xffb877)},
+        horizon: {value: new THREE.Color(0xffe9c9)},
+        sunDir: {value: this.sun.position.clone().normalize()},
+        sunColor: {value: new THREE.Color(0xfff3d0)}
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor;
+        varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = clamp(d.y, -0.2, 1.0);
+          vec3 col = mix(horizon, mid, smoothstep(0.0, 0.24, h));
+          col = mix(col, top, smoothstep(0.18, 0.8, h));
+          float sun = pow(max(dot(d, normalize(sunDir)), 0.0), 220.0);
+          float glow = pow(max(dot(d, normalize(sunDir)), 0.0), 6.0);
+          col += sunColor * sun * 4.0 + sunColor * glow * 0.45;
+          gl_FragColor = vec4(col, 1.0);
+        }`
+    })
+    const dome = new THREE.Mesh(geo, mat)
+    dome.renderOrder = -1
+    dome.frustumCulled = false
+    this.scene.add(dome)
+    this.sky = dome
+    this.scene.background = null
+  }
+
+  // ── IBL 환경광 ──────────────────────────────────────────────────────────
+  async loadEnvironment(url) {
+    const hdr = await new Promise((resolve, reject) => {
+      new RGBELoader().load(url, resolve, undefined, reject)
+    })
+    hdr.mapping = THREE.EquirectangularReflectionMapping
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    pmrem.compileEquirectangularShader()
+    const rt = pmrem.fromEquirectangular(hdr)
+    this._envRT = rt
+    this.scene.environment = rt.texture
+    hdr.dispose?.()
+    pmrem.dispose()
+    if (!this.sky) this._buildSky()
+    return this.scene.environment
+  }
+
+  // ── 후처리 ──────────────────────────────────────────────────────────────
+  _buildPost() {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2())
+    const rt = new THREE.WebGLRenderTarget(Math.max(2, size.x), Math.max(2, size.y), {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      samples: this.q.msaa
+    })
+    const composer = new EffectComposer(this.renderer, rt)
+    composer.setSize(size.x, size.y)
+    composer.addPass(new RenderPass(this.scene, this.camera))
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(2, size.x / 2), Math.max(2, size.y / 2)),
+      this.q.bloom.strength, this.q.bloom.radius, this.q.bloom.threshold
+    )
+    composer.addPass(bloom)
+    composer.addPass(new OutputPass())
+    this._composer = composer
+    this._bloom = bloom
+  }
+
+  setExposure(v) {
+    this.renderer.toneMappingExposure = v
+  }
+
+  resize(w = window.innerWidth, h = window.innerHeight) {
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    this.renderer.setSize(w, h, false)
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2())
+    this._composer.setSize(size.x, size.y)
+    this._bloom.setSize(size.x / 2, size.y / 2)
+  }
+
+  render() {
+    this._composer.render()
+  }
+
+  dispose() {
+    this._composer?.dispose?.()
+    this._envRT?.dispose?.()
+    this.renderer.dispose()
+  }
+}

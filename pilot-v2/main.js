@@ -1,0 +1,181 @@
+// pilot/main.js — 파일럿 v1 부트스트랩
+//
+// 기존 70종 앱(host/big/phone)과 완전히 분리된 독립 엔트리다.
+//   · 사람이 열 때:     /pilot/index.html
+//   · 캡처/검수 모드:   /pilot/index.html?deterministic=1&n=36&seed=20261224
+//     → rAF 대신 window.PILOT.tick(1/30) 로 한 프레임씩 정확히 진행시킨다.
+import * as THREE from 'three'
+import {PilotRenderer} from './engine/core.js'
+import {AssetLibrary} from './engine/assets.js'
+import {PhysicsWorld, initRapier} from './engine/physics.js'
+import {Stage} from './engine/stage.js'
+import {FX} from './engine/fx.js'
+import {Sfx} from './engine/audio.js'
+import {CameraRig} from './engine/camera.js'
+import {Hud} from './engine/hud.js'
+import {ObstacleSurvival} from './games/obstacle-survival.js'
+import {mulberry32} from './engine/crowd.js'
+
+const params = new URLSearchParams(location.search)
+const DETERMINISTIC = params.has('deterministic')
+const COUNT = Number(params.get('n') || 36)
+const SEED = Number(params.get('seed') || 20261224)
+const QUALITY = params.get('q') || 'high'
+
+const loading = document.getElementById('loading')
+const bar = loading?.querySelector('.bar i')
+const status = loading?.querySelector('.t')
+const errBox = loading?.querySelector('.e')
+
+function progress(p, text) {
+  if (bar) bar.style.width = `${Math.round(p * 100)}%`
+  if (text && status) status.textContent = text
+}
+
+async function boot() {
+  const canvas = document.getElementById('view')
+  const renderer = new PilotRenderer(canvas, {quality: QUALITY, preserveDrawingBuffer: params.has('capture') || DETERMINISTIC})
+  const scene = renderer.scene
+  const lib = new AssetLibrary()
+  const rand = mulberry32(SEED)
+
+  progress(0.08, 'HDRI 환경광 불러오는 중')
+  await renderer.loadEnvironment('./env/spruit_sunrise_1k.hdr')
+
+  progress(0.22, '물리 엔진(Rapier) 준비')
+  await initRapier()
+  const physics = new PhysicsWorld({gravity: -17.5})
+  physics.addGround(0)
+
+  progress(0.34, '경기장 짓는 중 (보유 GLB 114종)')
+  const stage = new Stage({lib, scene, physics, rand})
+  await stage.build()
+
+  progress(0.62, '참가자 36명 배치 (Poisson-disc)')
+  const fx = new FX(scene, {seedRandom: rand})
+  const sfx = new Sfx('./audio/')
+  const rig = new CameraRig(renderer.camera)
+  const hud = new Hud(document.getElementById('hud'))
+  const game = new ObstacleSurvival({lib, scene, physics, fx, sfx, rig, hud, seed: SEED})
+  game.setStage(stage)
+  await game.init({count: COUNT})
+
+  progress(0.86, '모션·애니메이션 연결')
+  sfx.load(['hit_01', 'hit_02', 'hit_03', 'hit_04', 'boing_01', 'boing_02', 'boing_03', 'drop_thud_01', 'whistle_up_01']).catch(() => {})
+
+  // 워밍업: 그림자/재질 셰이더를 미리 컴파일하고, 군중이 자연스럽게 흩어지도록 몇 프레임
+  renderer.renderer.compile(scene, renderer.camera)
+  for (let i = 0; i < 10; i++) game.update(1 / 60, 1 / 60)
+  renderer.render()
+
+  progress(1, '준비 완료')
+  if (DETERMINISTIC) {
+    // 캡처 모드에서는 로딩 화면을 즉시 제거(페이드가 프레임에 남지 않게)
+    loading?.remove()
+  } else {
+    loading?.classList.add('hide')
+    setTimeout(() => loading?.remove(), 900)
+  }
+
+  // ── 프레임 루프 ─────────────────────────────────────────────────────────
+  let last = performance.now()
+  let paused = false
+  function frame(now) {
+    if (DETERMINISTIC) return
+    const real = Math.min(0.05, (now - last) / 1000)
+    last = now
+    step(real)
+    requestAnimationFrame(frame)
+  }
+
+  function stepSim(real) {
+    let sim = real
+    if (game.hitstop > 0) {
+      game.hitstop = Math.max(0, game.hitstop - real)
+      sim = real * 0.06
+    }
+    game.update(sim, real)
+  }
+
+  function step(real) {
+    if (paused) return
+    stepSim(real)
+    renderer.render()
+  }
+
+  const api = {
+    ready: true,
+    version: 'pilot-v1',
+    tick(dt = 1 / 30) {
+      step(dt)
+      return {time: game.time, hits: game.hits, survivors: game.survivors}
+    },
+    // 시뮬레이션만 빠르게 전진(렌더 생략). 캡처를 청크로 나눠 찍을 때 쓴다.
+    // 렌더는 상태를 바꾸지 않으므로 tick() 으로 전진한 것과 결과가 같다.
+    fastForward(seconds = 1, dt = 1 / 30) {
+      let n = 0
+      const target = seconds
+      while (game.time < target - dt * 0.5 && n < 5000) {
+        stepSim(dt)
+        n++
+      }
+      return {frames: n, time: game.time}
+    },
+    advance(seconds = 1 / 30) {
+      step(seconds)
+      return game.time
+    },
+    setShot(name) {
+      if (name === 'free') paused = true
+    },
+    pause(v = true) {
+      paused = v
+    },
+    resize(w, h) {
+      renderer.resize(w, h)
+    },
+    snapshot: () => game.snapshot(),
+    // 캡처용: 방금 그린 프레임을 PNG dataURL 로 바로 꺼낸다(컴포지터 대기 없음)
+    canvasDataURL(type = 'image/png') {
+      return renderer.renderer.domElement.toDataURL(type, 0.95)
+    },
+    stats: () => ({
+      time: +game.time.toFixed(3),
+      hits: game.hits,
+      survivors: game.survivors,
+      shot: game.shotIndex,
+      characters: game.characters.length,
+      calls: renderer.renderer.info.render.calls,
+      triangles: renderer.renderer.info.render.triangles,
+      particles: fx.parts.length
+    }),
+    // 겹침 검증용: 가장 가까운 두 캐릭터의 수평 거리
+    minPairDistance() {
+      const pts = game.snapshot()
+      let min = Infinity
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i + 1; j < pts.length; j++) {
+          const d = Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z)
+          if (d < min) min = d
+        }
+      }
+      return +min.toFixed(3)
+    },
+    // 화면에 보이는 캐릭터 수(컬링 결과) — 검수 참고용
+    scene,
+    renderer,
+    game
+  }
+  window.PILOT = api
+  window.dispatchEvent(new Event('pilot-ready'))
+
+  if (!DETERMINISTIC) requestAnimationFrame(frame)
+  return api
+}
+
+boot().catch((e) => {
+  console.error(e)
+  if (errBox) errBox.textContent = '오류: ' + (e?.message || e)
+  if (status) status.textContent = '시작 실패'
+  window.PILOT_ERROR = String(e?.stack || e)
+})
