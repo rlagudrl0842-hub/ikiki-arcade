@@ -54,7 +54,7 @@ https://rlagudrl84…github.io/ikiki-arcade/pilot-race/
 ## 검수 (2026-12-16, 1600×900 · swiftshader)
 
 ```
-python3 tmp-race/verify.py
+python3 projects/ikiki-live/tools/pilot-race-verify.py
 → pageErrors 0 · 최근접 캐릭터 간격 0.857m(캡슐 지름 0.8m) · 순위 역전 1,193회
-   결승 13.5초 · 최대 4명 동시 넘어짐 · 자동 재시작 확인
+   결승 13.5초 · 최대 4명 동시 넘어짐 · 자동 재시작 확인 · 제자리걸음 0건
 ```
