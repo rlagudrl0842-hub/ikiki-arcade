@@ -5,7 +5,7 @@
 //  - 캐릭터: 회전 고정 캡슐(dynamic) — 서로 겹치지 않고 밀려난다
 //  - 장애물: kinematic (회전 통나무·해머·푸셔) — 닿은 캐릭터에 운동량을 넘긴다
 //  - 바닥/외벽/프레임: static
-import * as RAPIER from '../vendor/rapier.mjs?v=20261216e'
+import * as RAPIER from '../vendor/rapier.mjs?v=20261216f'
 
 export {RAPIER}
 

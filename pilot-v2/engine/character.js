@@ -13,7 +13,7 @@
 // 속도 제어'로 한다. 모션은 전부 뼈대 애니메이션이 담당한다.
 import * as THREE from 'three'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
-import {measure} from './assets.js?v=20261216e'
+import {measure} from './assets.js?v=20261216f'
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const damp = (k, dt) => 1 - Math.exp(-k * dt)
@@ -188,6 +188,8 @@ export class BlobCharacter {
     this.lean = 0
     this.yaw = agent.yaw0 ?? 0
     this.speedNow = 0
+    this.smoothVx = 0           // 부드럽게 감쇠된 이동 속도(조향·자세 계산용)
+    this.smoothVz = 0
     this.runRate = 1           // 달리기 클립 재생속도(부드럽게 따라간다)
     this.prevVy = 0
     this.hitCount = 0
@@ -438,8 +440,9 @@ export class BlobCharacter {
       desiredZ = (dz / l2) * a.speed
 
       // 장애물을 정면으로 마주치면 실제 점프/넘기 모션으로 통과한다
-      if (this.phase === null && this._vaultCool <= 0 && this._obstacleGap < 2.5 && this.speedNow > 2.2) {
-        this._vaultCool = 3.4
+      // (너무 자주 걸리면 멈칫거리므로 거리·속도 조건과 쿨다운을 보수적으로)
+      if (this.phase === null && this._vaultCool <= 0 && this._obstacleGap < 2.0 && this.speedNow > 2.7) {
+        this._vaultCool = 5.5
         // 결정론적 선택(캡처 재현): id·time 기반
         const r = Math.abs(Math.sin(a.id * 12.9898 + Math.floor(time * 2) * 7.1)) % 1
         if (r < 0.55) this.vault()
@@ -448,12 +451,23 @@ export class BlobCharacter {
     }
 
     // ── 속도 제어 (가속 한계) ───────────────────────────────────────────
-    if (this.stun <= 0 && this.phase !== 'vault' && this.phase !== 'roll') {
-      const accel = this.celebrating ? 6 : 17
+    // vault/roll 중에도 속도 제어를 계속한다 — 예전엔 이 구간에서 조향·가속이 끊겨
+    // 장애물 앞에서 제자리로 멈칫거렸다.
+    if (this.stun <= 0) {
+      const accel = this.phase === 'vault' || this.phase === 'roll' ? 9 : this.celebrating ? 6 : 17
       const nx = v.x + clamp(desiredX - v.x, -accel * dt, accel * dt)
       const nz = v.z + clamp(desiredZ - v.z, -accel * dt, accel * dt)
       body.setLinvel({x: nx, y: v.y, z: nz}, true)
     }
+
+    // 부드러운 이동 속도 — 물리 속도는 36명이 서로 밀고 부딪히며 매 스텝 튄다.
+    // 자세(회전·기울기)·모션 속도를 이 값으로 계산해야 몸이 떨지 않는다.
+    const kS = damp(8, dt)
+    this.smoothVx += (v.x - this.smoothVx) * kS
+    this.smoothVz += (v.z - this.smoothVz) * kS
+    const svx = this.smoothVx
+    const svz = this.smoothVz
+    const sv = Math.hypot(svx, svz)
 
     // ── 위치/회전 반영 ──────────────────────────────────────────────────
     // 물리 스텝 사이를 alpha 로 보간하고, 그 위에 가벼운 1차 저역통과(댐핑)를 걸어
@@ -481,7 +495,7 @@ export class BlobCharacter {
       if (ddx * ddx + ddy * ddy + ddz * ddz > 2.25) {
         rp.set(rx, ry, rz)               // 1.5m 이상 점프(순간이동)는 그대로 따라간다
       } else {
-        const f = damp(110, dt)          // 고주파 떨림만 깎고 이동은 그대로 따라간다
+        const f = damp(22, dt)           // 고주파 떨림을 걸러내는 부드러운 추종(요청치)
         rp.x += ddx * f
         rp.y += ddy * f
         rp.z += ddz * f
@@ -491,16 +505,18 @@ export class BlobCharacter {
 
     const hv = Math.hypot(v.x, v.z)
     this.speedNow = hv
-    if (hv > 0.25 && this.phase !== 'vault' && this.phase !== 'roll') {
-      const target = Math.atan2(v.x, v.z)
+    // 방향은 '튀는 물리 속도'가 아니라 감쇠된 속도로 정한다(고개·몸통 좌우 떨림 제거).
+    // vault/roll 중에도 회전을 허용해 장애물을 돌아가며 넘는다.
+    if (sv > 0.25) {
+      const target = Math.atan2(svx, svz)
       let diff = ((target - this.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI
-      this.yaw += diff * damp(9, dt)
+      this.yaw += diff * damp(7, dt)
     }
     this.group.rotation.y = this.yaw + this.modelYaw
 
-    // 선회 리(lean) — 아주 약하게만
-    const leanTarget = clamp((v.x * Math.cos(this.yaw) - v.z * Math.sin(this.yaw)) * -0.03, -0.12, 0.12)
-    this.lean += (leanTarget - this.lean) * damp(6, dt)
+    // 선회 리(lean) — 아주 약하게만, 역시 감쇠된 속도 기준
+    const leanTarget = clamp((svx * Math.cos(this.yaw) - svz * Math.sin(this.yaw)) * -0.03, -0.12, 0.12)
+    this.lean += (leanTarget - this.lean) * damp(5, dt)
     this.model.rotation.z = this.lean
 
     // ── 젤리 스쿼시(착지 반동만 남긴다) ─────────────────────────────────
@@ -518,9 +534,9 @@ export class BlobCharacter {
       const next = this.state === 'run' ? (hv < 0.4 ? 'idle' : 'run') : hv > 0.9 ? 'run' : 'idle'
       if (next !== this.state) this.setState(next, 0.18)
       if (this.state === 'run') {
-        // 재생속도도 계단처럼 튀지 않게 따라가게(제자리걸음 느낌 방지)
-        const want = clamp(hv / 3.0, 0.8, 1.9)
-        this.runRate += (want - this.runRate) * damp(6, dt)
+        // 재생속도도 감쇠된 속도에서 — 물리 속도가 튀면 다리 떨림으로 보인다
+        const want = clamp(sv / 3.0, 0.8, 1.9)
+        this.runRate += (want - this.runRate) * damp(4, dt)
         this.actions.run.setEffectiveTimeScale(this.runRate)
       }
     }

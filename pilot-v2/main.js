@@ -5,16 +5,16 @@
 //   · 캡처/검수 모드:   /pilot/index.html?deterministic=1&n=36&seed=20261224
 //     → rAF 대신 window.PILOT.tick(1/30) 로 한 프레임씩 정확히 진행시킨다.
 import * as THREE from 'three'
-import {PilotRenderer} from './engine/core.js?v=20261216e'
-import {AssetLibrary} from './engine/assets.js?v=20261216e'
-import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216e'
-import {Stage} from './engine/stage.js?v=20261216e'
-import {FX} from './engine/fx.js?v=20261216e'
-import {Sfx} from './engine/audio.js?v=20261216e'
-import {CameraRig} from './engine/camera.js?v=20261216e'
-import {Hud} from './engine/hud.js?v=20261216e'
-import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216e'
-import {mulberry32} from './engine/crowd.js?v=20261216e'
+import {PilotRenderer} from './engine/core.js?v=20261216f'
+import {AssetLibrary} from './engine/assets.js?v=20261216f'
+import {PhysicsWorld, initRapier} from './engine/physics.js?v=20261216f'
+import {Stage} from './engine/stage.js?v=20261216f'
+import {FX} from './engine/fx.js?v=20261216f'
+import {Sfx} from './engine/audio.js?v=20261216f'
+import {CameraRig} from './engine/camera.js?v=20261216f'
+import {Hud} from './engine/hud.js?v=20261216f'
+import {ObstacleSurvival} from './games/obstacle-survival.js?v=20261216f'
+import {mulberry32} from './engine/crowd.js?v=20261216f'
 
 const params = new URLSearchParams(location.search)
 const DETERMINISTIC = params.has('deterministic')
@@ -113,7 +113,7 @@ async function boot() {
 
   const api = {
     ready: true,
-    version: 'pilot-v2-20261216e',
+    version: 'pilot-v2-20261216f',
     tick(dt = 1 / 30) {
       step(dt)
       return {time: game.time, hits: game.hits, survivors: game.survivors}

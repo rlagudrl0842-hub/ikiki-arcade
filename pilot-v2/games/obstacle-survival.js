@@ -6,8 +6,8 @@
 //   · 맞으면 Rapier 임펄스로 날아가 구르고, 1초 뒤 벌떡 일어나 다시 달린다
 //   · 카메라는 5개 샷(원경·군중 추적·통나무·해머·피날레)을 15초 주기로 오간다
 import * as THREE from 'three'
-import {buildCrowd, mulberry32} from '../engine/crowd.js?v=20261216e'
-import {BlobCharacter} from '../engine/character.js?v=20261216e'
+import {buildCrowd, mulberry32} from '../engine/crowd.js?v=20261216f'
+import {BlobCharacter} from '../engine/character.js?v=20261216f'
 
 // v2 — Meshy Pro 로 새로 만든 매끄러운 젤리 캐릭터 4종(각 9개 모션 클립 병합 GLB).
 // 색조(tint)만 바꿔 36명을 6가지 파스텔 베리에이션으로 나눈다.
