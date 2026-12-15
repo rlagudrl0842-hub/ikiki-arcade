@@ -89,12 +89,7 @@ async function boot() {
   }
 
   function stepSim(real) {
-    let sim = real
-    if (game.hitstop > 0) {
-      game.hitstop = Math.max(0, game.hitstop - real)
-      sim = real * 0.06
-    }
-    game.update(sim, real)
+    game.update(real, real)
   }
 
   function step(real) {

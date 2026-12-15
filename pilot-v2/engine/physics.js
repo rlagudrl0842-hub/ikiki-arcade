@@ -116,11 +116,14 @@ export class PhysicsWorld {
 
   // ── 진행 ────────────────────────────────────────────────────────────────
   step(dt, onCollision) {
-    this.acc += dt
-    let steps = 0
+    if (dt <= 0) return 0
+    // 60Hz/120Hz/144Hz 어떤 주사율에서도 0스텝/2스텝 끊김 없이 매 프레임 부드럽게 진행
+    const clamped = Math.min(dt, 1 / 24)
+    const substeps = clamped > 1 / 45 ? 2 : 1
+    const subDt = clamped / substeps
+    this.world.timestep = subDt
     this.contacts.length = 0
-    while (this.acc >= this.timestep && steps < 4) {
-      this.acc -= this.timestep
+    for (let s = 0; s < substeps; s++) {
       this.world.step(this.events)
       this.events.drainCollisionEvents((h1, h2, started) => {
         if (!started) return
@@ -129,9 +132,7 @@ export class PhysicsWorld {
         this.contacts.push([a, b])
         if (onCollision) onCollision(a, b, h1, h2)
       })
-      steps++
     }
-    if (steps === 4) this.acc = 0
-    return steps
+    return substeps
   }
 }
